@@ -602,7 +602,6 @@ class MediaBrowser:
             return
 
         abs_filename = selection[0]
-        self.selected_abs_filename = abs_filename
         self.show_in_folder_button.config(state="normal")
         self.open_in_viewer_button.config(state="normal")
 
