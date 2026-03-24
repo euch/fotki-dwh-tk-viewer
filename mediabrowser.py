@@ -190,7 +190,11 @@ class MediaBrowser:
         self.reload_data()
 
     def load_images(self, initial_load=False):
-        if self.is_loading or not self.conn:
+        if self.is_loading:
+            return
+
+        if not self.ensure_connection():
+            self.status_var.set("Cannot load: no database connection")
             return
 
         self.is_loading = True
@@ -198,6 +202,12 @@ class MediaBrowser:
 
         def load_in_thread():
             try:
+                # Запрашиваем соединение заново в потоке, так как self.conn может измениться
+                if not self.ensure_connection():
+                    self.root.after(0, lambda: self.status_var.set("Cannot load: no database connection"))
+                    self.root.after(0, lambda: setattr(self, 'is_loading', False))
+                    return
+
                 cur = self.conn.cursor()
                 offset = 0 if initial_load else self.current_offset
 
@@ -236,6 +246,12 @@ class MediaBrowser:
 
                 self.root.after(0, self.update_treeview, rows, has_more, initial_load)
 
+            except OperationalError as e:
+                # Если ошибка соединения даже после ensure_connection, пытаемся переподключиться ещё раз
+                self.root.after(0, lambda: self.status_var.set(f"Database error: {str(e)}"))
+                self.root.after(0, lambda: setattr(self, 'is_loading', False))
+                # Можно попробовать переподключиться в основном потоке
+                self.root.after(0, self.reconnect_db)
             except Exception as e:
                 self.root.after(0, lambda: self.status_var.set(f"Error: {str(e)}"))
                 self.root.after(0, lambda: setattr(self, 'is_loading', False))
@@ -263,7 +279,7 @@ class MediaBrowser:
         self.load_images(initial_load=True)
 
     def try_connect(self):
-        if self.connect_db():
+        if self.ensure_connection():
             self.load_images(initial_load=True)
         else:
             response = messagebox.askyesno(
@@ -592,12 +608,16 @@ class MediaBrowser:
 
         def load_preview_in_thread():
             try:
+                if not self.ensure_connection():
+                    self.root.after(0, lambda: self.status_var.set("Cannot load preview: no database connection"))
+                    return
+
                 cur = self.conn.cursor()
                 cur.execute("""
-                        SELECT rel_filename, preview, latest_caption, exif 
-                        FROM dm.col_images 
-                        WHERE abs_filename = %s
-                    """, (abs_filename,))
+                            SELECT rel_filename, preview, latest_caption, exif 
+                            FROM dm.col_images 
+                            WHERE abs_filename = %s
+                        """, (abs_filename,))
                 result = cur.fetchone()
                 cur.close()
 
@@ -612,7 +632,9 @@ class MediaBrowser:
                         self.root.after(0, self.update_preview, image, caption, abs_filename, exif)
                     else:
                         self.root.after(0, self.update_preview, None, caption, abs_filename, exif)
-
+            except OperationalError as e:
+                self.root.after(0, lambda: self.status_var.set(f"Database error: {str(e)}"))
+                self.root.after(0, self.reconnect_db)
             except Exception as e:
                 self.root.after(0, lambda: self.status_var.set(f"Preview error: {str(e)}"))
 
@@ -673,3 +695,24 @@ class MediaBrowser:
         self.preview_canvas.create_image(x, y, anchor=tk.NW, image=photo)
 
         self.preview_canvas.image = photo
+
+    def check_connection(self):
+        if not self.conn:
+            return False
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            return True
+        except (OperationalError, Exception):
+            return False
+
+    def ensure_connection(self):
+        if self.check_connection():
+            return True
+        self.status_var.set("Connection lost. Reconnecting...")
+        if self.connect_db():
+            self.status_var.set("Reconnected to database")
+            return True
+        else:
+            self.status_var.set("Failed to reconnect")
+            return False
