@@ -16,8 +16,8 @@ class Config:
             "password": ""
         }
 
-        # Simple disk label (just the label, not mapping)
-        self.disk_label = "X:"
+        # Directory path for media files (was: disk_label)
+        self.directory_path = ""
 
         self.load()
 
@@ -28,7 +28,7 @@ class Config:
                 with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     self.db_config = data.get('db_config', self.db_config)
-                    self.disk_label = data.get('disk_label', self.disk_label)
+                    self.directory_path = data.get('directory_path', self.directory_path)
             except Exception as e:
                 print(f"Error loading config: {e}")
                 try:
@@ -43,7 +43,7 @@ class Config:
             CONFIG_DIR.mkdir(exist_ok=True, parents=True)
             data = {
                 'db_config': self.db_config,
-                'disk_label': self.disk_label
+                'directory_path': self.directory_path
             }
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)

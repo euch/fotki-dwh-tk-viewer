@@ -38,7 +38,8 @@ class MediaBrowser:
         self.pending_rows = []
         self.insertion_after_id = None
 
-        self.current_disk_label = self.config.disk_label
+        # ---------- CHANGE: use directory path instead of disk label ----------
+        self.current_directory = self.config.directory_path
 
         self.setup_ui()
         self.setup_menu()
@@ -94,7 +95,6 @@ class MediaBrowser:
                 if where_clauses:
                     where_clause = "WHERE " + " AND ".join(where_clauses)
 
-                # CRITICAL: added unique column abs_filename for stable sorting
                 query = f"""
                 SELECT abs_filename, rel_filename, preview, latest_caption, exif 
                 FROM dm.col_images
@@ -127,7 +127,6 @@ class MediaBrowser:
         threading.Thread(target=load_in_thread, daemon=True).start()
 
     def _finish_loading(self, expected_load_id, error=False):
-        """Reset loading flag if this is not an outdated call"""
         if expected_load_id == self.load_id or error:
             self.root.after(0, lambda: setattr(self, 'is_loading', False))
 
@@ -143,7 +142,7 @@ class MediaBrowser:
 
         self.pending_rows = rows
         self.has_more_data = has_more_data
-        self.is_loading = True  # stays True until insertion finishes
+        self.is_loading = True
         self._process_next_batch()
 
     def _process_next_batch(self):
@@ -275,7 +274,6 @@ class MediaBrowser:
     # ------------------- Scrolling -------------------
     def on_tree_scroll(self, *args):
         self.v_scrollbar.set(*args)
-        # Protection against multiple rapid calls
         if float(args[1]) > 0.7 and not self.is_loading and self.has_more_data:
             self.load_more_data()
 
@@ -375,8 +373,9 @@ class MediaBrowser:
     def show_config_dialog(self, first_time=False):
         dialog = ConfigDialog(self.root, self.config)
         if dialog.show():
-            self.current_disk_label = self.config.disk_label
-            self.disk_label_display.config(text=self.current_disk_label)
+            # ---------- UPDATE directory path after config save ----------
+            self.current_directory = self.config.directory_path
+            self.directory_display.config(text=self.current_directory or "(not set)")
             if self.connect_db():
                 if not first_time:
                     self.reload_data()
@@ -390,7 +389,7 @@ class MediaBrowser:
                         "Configuration saved but connection failed. Check your settings."
                     )
 
-    # ------------------- Remaining UI (unchanged) -------------------
+    # ------------------- UI setup -------------------
     def setup_ui(self):
         control_frame = ttk.Frame(self.root)
         control_frame.pack(fill=tk.X, padx=10, pady=5)
@@ -429,9 +428,10 @@ class MediaBrowser:
         open_frame = ttk.Frame(control_frame)
         open_frame.pack(side=tk.RIGHT, padx=0)
 
-        ttk.Label(open_frame, text="Disk Label:").pack(side=tk.LEFT, padx=0)
-        self.disk_label_display = ttk.Label(open_frame, text=self.current_disk_label, width=5)
-        self.disk_label_display.pack(side=tk.LEFT, padx=5)
+        # ---------- Change label and display for directory ----------
+        ttk.Label(open_frame, text="Directory:").pack(side=tk.LEFT, padx=0)
+        self.directory_display = ttk.Label(open_frame, text=self.current_directory or "(not set)", width=30)
+        self.directory_display.pack(side=tk.LEFT, padx=5)
 
         self.show_in_folder_button = ttk.Button(
             open_frame,
@@ -526,6 +526,9 @@ class MediaBrowser:
 
     # ------------------- File opening and preview -------------------
     def open_file(self):
+        if not self.current_directory:
+            self.status_var.set("Directory path not set. Please configure it in File → Configuration.")
+            return
         if hasattr(self, 'selected_rel_filename') and self.selected_rel_filename:
             if os.name == 'nt':
                 self.open_explorer()
@@ -535,34 +538,49 @@ class MediaBrowser:
             self.status_var.set("No file available")
 
     def open_in_default_viewer(self):
+        if not self.current_directory:
+            self.status_var.set("Directory path not set. Please configure it in File → Configuration.")
+            return
         if hasattr(self, 'selected_rel_filename') and self.selected_rel_filename:
-            win_path = os.path.join(self.current_disk_label, self.selected_rel_filename).replace('/', '\\')
-            if os.path.exists(win_path):
+            file_path = os.path.join(self.current_directory, self.selected_rel_filename)
+            if os.path.exists(file_path):
                 try:
                     if os.name == 'nt':
-                        os.startfile(win_path)
+                        os.startfile(file_path)
                     elif os.name == 'posix':
-                        subprocess.Popen(['xdg-open', win_path])
+                        subprocess.Popen(['xdg-open', file_path])
                     else:
-                        subprocess.Popen(['open', win_path])
-                    self.status_var.set(f"Opened in default viewer: {win_path}")
+                        subprocess.Popen(['open', file_path])
+                    self.status_var.set(f"Opened in default viewer: {file_path}")
                 except Exception as e:
                     self.status_var.set(f"Error opening in viewer: {str(e)}")
             else:
-                self.status_var.set(f"Path not found: {win_path}")
+                self.status_var.set(f"Path not found: {file_path}")
         else:
             self.status_var.set("No file available")
 
     def open_explorer(self):
-        win_path = os.path.join(self.current_disk_label, self.selected_rel_filename).replace('/', '\\')
-        if os.path.exists(win_path):
-            try:
-                subprocess.Popen(f'explorer /select,"{win_path}"')
-                self.status_var.set(f"Opened explorer: {win_path}")
-            except Exception as e:
-                self.status_var.set(f"Error opening explorer: {str(e)}")
-        else:
-            self.status_var.set(f"Path not found: {win_path}")
+        """Open Windows Explorer with the selected file highlighted."""
+        if not self.current_directory:
+            self.status_var.set("Directory path not set. Please configure it in File → Configuration.")
+            return
+        if not hasattr(self, 'selected_rel_filename') or not self.selected_rel_filename:
+            self.status_var.set("No file selected")
+            return
+
+        file_path = os.path.join(self.current_directory, self.selected_rel_filename)
+        if not os.path.exists(file_path):
+            self.status_var.set(f"File not found: {file_path}")
+            return
+
+        # Normalize path (ensures correct backslashes on Windows)
+        normalized_path = os.path.normpath(file_path)
+        try:
+            # Using shell=True allows explorer to properly interpret the /select argument
+            subprocess.Popen(f'explorer /select,"{normalized_path}"', shell=True)
+            self.status_var.set(f"Opened explorer and selected: {normalized_path}")
+        except Exception as e:
+            self.status_var.set(f"Error opening explorer: {str(e)}")
 
     def on_select(self, event):
         selection = self.tree.selection()
