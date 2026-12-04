@@ -647,12 +647,9 @@ class MediaBrowser:
             return
         img_w, img_h = self.current_pil_image.size
         ratio = min(w / img_w, h / img_h)
-        if ratio < 1:
-            new_w = int(img_w * ratio)
-            new_h = int(img_h * ratio)
-            resized = self.current_pil_image.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        else:
-            resized = self.current_pil_image
+        new_w = int(img_w * ratio)
+        new_h = int(img_h * ratio)
+        resized = self.current_pil_image.resize((new_w, new_h), Image.Resampling.LANCZOS)
         photo = ImageTk.PhotoImage(resized)
         self.preview_canvas.delete("all")
         x = (w - photo.width()) // 2 + 10
